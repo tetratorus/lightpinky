@@ -23,15 +23,17 @@ final class HID {
     try ensureStream().video
   }
 
-  func endDisplaySession() {
-    media?.stopAll()
+  var activeVideo: VideoDecoder? { media?.video }
+
+  func endDisplaySession(forceStopAll: Bool = false) {
+    if forceStopAll { media?.stopAll() } else { media?.stopIfActive() }
     media = nil
     lastStreamUse = nil
   }
 
   func endIdleDisplaySession(after seconds: Double, now: Double = ProcessInfo.processInfo.systemUptime) {
     guard let last = lastStreamUse, now - last >= seconds else { return }
-    endDisplaySession()
+    endDisplaySession(forceStopAll: false)
   }
 
   init(connection: CoreConnection) {

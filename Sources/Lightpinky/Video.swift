@@ -38,6 +38,13 @@ final class VideoDecoder {
     return packets > 0 && (now - packetAt > patience || (needKey && now - intactAt > patience))
   }
 
+  /// True while packets are still arriving for this stream, showing this
+  /// process still owns the phone's display session.
+  func isLive(patience: Double = 1.5, now: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return packets > 0 && now - packetAt <= patience
+  }
+
   /// The newest decoded frame, if one was decoded within `maxAge` seconds
   /// or packets are still arriving for an intact picture.
   func buffer(maxAge: Double) -> CVPixelBuffer? {

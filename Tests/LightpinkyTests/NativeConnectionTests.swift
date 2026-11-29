@@ -279,4 +279,15 @@ final class AccessibilitySnapshotTests: XCTestCase {
     XCTAssertThrowsError(try Phone.validatedLink("https://"))
     XCTAssertThrowsError(try Phone.validatedLink("bad link"))
   }
+
+  func testVideoDecoderIsLiveOnlyWhilePacketsArrive() {
+    let decoder = VideoDecoder()
+    XCTAssertFalse(decoder.isLive(patience: 1.5))
+    // Minimal RTP header (version 2, PT 96, seq 1) + 3-byte HEVC payload.
+    let packet: [UInt8] = [0x80, 0x60, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 1, 0x02, 0x01, 0x00]
+    packet.withUnsafeBytes { decoder.receive($0) }
+    let now = ProcessInfo.processInfo.systemUptime
+    XCTAssertTrue(decoder.isLive(patience: 1.5, now: now + 0.5))
+    XCTAssertFalse(decoder.isLive(patience: 1.5, now: now + 2.0))
+  }
 }

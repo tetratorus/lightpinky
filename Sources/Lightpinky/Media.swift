@@ -93,15 +93,23 @@ final class Media {
       // to succeed before unlock sends any digits.
       Thread.sleep(forTimeInterval:max(0,0.5 - (ProcessInfo.processInfo.systemUptime - began)))
     } catch {
-      if started && connection.isValid {
-        _ = try? connection.invoke(service,feature:"com.apple.coredevice.feature.stopmediastream",
-          action:"com.apple.coredevice.action.mediastreamstop",input:["stopAll":true])
-      }
-      timer?.cancel()
-      feed?.cancel()
-      packets.cancel()
+      stopIfActive()
       throw error
     }
+  }
+
+  /// Stops the stream on the phone only if this process is still receiving its
+  /// packets; otherwise releases local sockets without displacing another host.
+  func stopIfActive() {
+    let shouldStop = started && connection.isValid && video.isLive(patience: 1.5)
+    timer?.cancel()
+    feed?.cancel()
+    reader?.cancel()
+    if shouldStop {
+      _ = try? connection.invoke(service,feature:"com.apple.coredevice.feature.stopmediastream",
+        action:"com.apple.coredevice.action.mediastreamstop",input:["stopAll":true])
+    }
+    started = false
   }
 
   /// Ends every display stream on the phone, including another process's.

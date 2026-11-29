@@ -43,6 +43,16 @@ public struct PhoneError: LocalizedError {
   public var errorDescription: String? { message }
 }
 
+public enum DisplayStreamError: LocalizedError, Equatable {
+  case ended
+
+  public var errorDescription: String? {
+    switch self {
+    case .ended: return "Display stream ended (paused or in use elsewhere)"
+    }
+  }
+}
+
 /// Only transport failures qualify for an observation retry. Device refusals,
 /// malformed results and input operations must propagate without being replayed.
 enum CoreConnectionFailure: LocalizedError {

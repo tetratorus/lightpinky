@@ -134,7 +134,7 @@ public final class Phone {
     // End the developer display/input session before putting the phone to
     // sleep. Keeping it alive can compete with the side-button transition.
     closeAXSession()
-    hidConnection?.endDisplaySession()
+    hidConnection?.endDisplaySession(forceStopAll: true)
     hidConnection = nil
     // Consumer Power is the side button. Send it once, then verify instead
     // of toggling it again if the reply is delayed.
@@ -166,10 +166,10 @@ public final class Phone {
   }
 
   /// Ends the display stream. The next input starts it again.
-  public func endDisplaySession() {
+  public func endDisplaySession(forceStopAll: Bool = false) {
     activeTouchDisplay = nil
     closeAXSession()
-    hidConnection?.endDisplaySession()
+    hidConnection?.endDisplaySession(forceStopAll: forceStopAll)
   }
 
   func endIdleDisplaySession(after seconds: Double) {
@@ -186,13 +186,32 @@ public final class Phone {
     return panelSize!
   }
 
+  private func croppedVideo(_ image: CGImage) throws -> CGImage {
+    // The encoder pads the picture to a block multiple on the right and
+    // bottom. Crop to the panel so coordinates match screenshots.
+    let size = try videoSize()
+    let rect = CGRect(x: 0, y: 0, width: min(size.0, image.width), height: min(size.1, image.height))
+    return image.cropping(to: rect) ?? image
+  }
+
+  /// A frame from an already-open local display stream, without starting one.
+  public func activeVideoFrame(maxAge: Double = 2) throws -> CGImage? {
+    guard let video = hidConnection?.activeVideo, !video.finished(patience: 2),
+          let image = video.frame(maxAge: maxAge) else { return nil }
+    return try croppedVideo(image)
+  }
+
   /// A frame from the display video stream, or nil when none is current.
   /// Starts the developer display session; it sends no input to the phone.
-  public func videoFrame(wait: Double = 0, maxAge: Double = 2) throws -> CGImage? {
+  /// Set `reconnect: false` to surface an ended stream as `DisplayStreamError.ended`
+  /// instead of automatically reclaiming it from another host.
+  public func videoFrame(wait: Double = 0, maxAge: Double = 2, reconnect: Bool = true) throws -> CGImage? {
     var video = try hid().video()
     // A finished stream was ended by another process or lost packets.
     if video.finished(patience: 2) {
+      hidConnection?.endDisplaySession(forceStopAll: false)
       hidConnection = nil
+      guard reconnect else { throw DisplayStreamError.ended }
       video = try hid().video()
     }
     let deadline = ProcessInfo.processInfo.systemUptime + wait
@@ -201,11 +220,7 @@ public final class Phone {
         if ProcessInfo.processInfo.environment["LIGHTPINKY_TIMING"] == "1" {
           FileHandle.standardError.write(Data("video: \(video.stats)\n".utf8))
         }
-        // The encoder pads the picture to a block multiple on the right and
-        // bottom. Crop to the panel so coordinates match screenshots.
-        let size = try videoSize()
-        let rect = CGRect(x: 0, y: 0, width: min(size.0, image.width), height: min(size.1, image.height))
-        return image.cropping(to: rect) ?? image
+        return try croppedVideo(image)
       }
       if ProcessInfo.processInfo.systemUptime >= deadline { break }
       Thread.sleep(forTimeInterval: 0.05)
