@@ -172,6 +172,20 @@ public final class Phone {
     hidConnection?.endDisplaySession(forceStopAll: forceStopAll)
   }
 
+  /// Stops every active display stream on the phone, including another Mac's.
+  public func stopDisplayStreams() throws {
+    activeTouchDisplay = nil
+    closeAXSession()
+    hidConnection?.endDisplaySession(forceStopAll: false)
+    hidConnection = nil
+    _ = try nativeConnection().invoke(
+      "com.apple.coredevice.displayservice",
+      feature: "com.apple.coredevice.feature.stopmediastream",
+      action: "com.apple.coredevice.action.mediastreamstop",
+      input: ["stopAll": true]
+    )
+  }
+
   func endIdleDisplaySession(after seconds: Double) {
     hidConnection?.endIdleDisplaySession(after: seconds)
   }
