@@ -283,11 +283,29 @@ final class AccessibilitySnapshotTests: XCTestCase {
   func testVideoDecoderIsLiveOnlyWhilePacketsArrive() {
     let decoder = VideoDecoder()
     XCTAssertFalse(decoder.isLive(patience: 1.5))
+    XCTAssertFalse(decoder.packetsStopped(patience: 2))
+    XCTAssertFalse(decoder.keyframeStalled(patience: 3))
     // Minimal RTP header (version 2, PT 96, seq 1) + 3-byte HEVC payload.
     let packet: [UInt8] = [0x80, 0x60, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 1, 0x02, 0x01, 0x00]
     packet.withUnsafeBytes { decoder.receive($0) }
     let now = ProcessInfo.processInfo.systemUptime
     XCTAssertTrue(decoder.isLive(patience: 1.5, now: now + 0.5))
     XCTAssertFalse(decoder.isLive(patience: 1.5, now: now + 2.0))
+    XCTAssertFalse(decoder.packetsStopped(patience: 2, now: now + 0.5))
+    XCTAssertTrue(decoder.packetsStopped(patience: 2, now: now + 2.5))
+    // While packets keep arriving, waiting for a keyframe is keyframeStalled, not packetsStopped.
+    XCTAssertFalse(decoder.keyframeStalled(patience: 3, now: now + 0.5))
+    XCTAssertTrue(decoder.keyframeStalled(patience: 3, now: now + 3.5) == false) // packetAt is also >3s old
+  }
+
+  func testPhonePauseCreatesAndRemovesMarker() {
+    let path = FileManager.default.temporaryDirectory
+      .appendingPathComponent("lightpinky-pause-\(UUID().uuidString)").path
+    defer { PhonePause.resume(at: path) }
+    XCTAssertFalse(PhonePause.isPaused(at: path))
+    PhonePause.pause(at: path)
+    XCTAssertTrue(PhonePause.isPaused(at: path))
+    PhonePause.resume(at: path)
+    XCTAssertFalse(PhonePause.isPaused(at: path))
   }
 }

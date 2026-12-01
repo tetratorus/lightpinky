@@ -23,6 +23,7 @@ final class VideoDecoder {
   /// When the picture was last known to be free of gaps.
   private var intactAt = ProcessInfo.processInfo.systemUptime
   private var packets = 0, frames = 0, gaps = 0, keys = 0, bytes = 0
+  private var generation: UInt64 = 0
   private var firstKey = ""
   private let createdAt = ProcessInfo.processInfo.systemUptime
   private static let trailer = Data([0x04,0xf0,0x0a,0xc0,0,0,0x03,0,0,0x04,0xec,0x0a,0xb0,0x03])
@@ -36,6 +37,20 @@ final class VideoDecoder {
     lock.lock(); defer { lock.unlock() }
     let now = ProcessInfo.processInfo.systemUptime
     return packets > 0 && (now - packetAt > patience || (needKey && now - intactAt > patience))
+  }
+
+  /// True when packets stopped arriving altogether, indicating the phone or
+  /// another host ended this display session.
+  func packetsStopped(patience: Double, now: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return packets > 0 && now - packetAt > patience
+  }
+
+  /// True when packets are still arriving (so this process still owns the
+  /// stream), but a dropped packet has waited longer than `patience` for a keyframe.
+  func keyframeStalled(patience: Double, now: Double = ProcessInfo.processInfo.systemUptime) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return packets > 0 && now - packetAt <= patience && needKey && now - intactAt > patience
   }
 
   /// True while packets are still arriving for this stream, showing this
@@ -57,6 +72,20 @@ final class VideoDecoder {
     var image: CGImage?
     VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
     return image
+  }
+
+  func newFrame(maxAge: Double, since lastGeneration: UInt64) -> (image: CGImage, generation: UInt64)? {
+    let result: (CVPixelBuffer, UInt64)? = {
+      lock.lock(); defer { lock.unlock() }
+      guard !needKey, generation != lastGeneration,
+            ProcessInfo.processInfo.systemUptime - decodedAt <= maxAge,
+            let latest else { return nil }
+      return (latest, generation)
+    }()
+    guard let (buffer, gen) = result else { return nil }
+    var image: CGImage?
+    VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
+    return image.map { ($0, gen) }
   }
 
   func receive(_ packet: UnsafeRawBufferPointer) {
@@ -176,6 +205,7 @@ final class VideoDecoder {
     decodedAt = ProcessInfo.processInfo.systemUptime
     if key || !needKey { intactAt = decodedAt }
     frames += 1
+    generation &+= 1
     if key {
       keys += 1; needKey = false
       if firstKey.isEmpty {

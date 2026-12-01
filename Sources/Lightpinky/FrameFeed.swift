@@ -2,6 +2,31 @@ import Foundation
 import CoreGraphics
 import CoreVideo
 
+/// Shared per-user pause marker (`~/.cache/lightpinky/run/paused`) so `aip pause`
+/// and `aip override` pause every iPhone consumer on a Mac.
+public enum PhonePause {
+  public static var defaultPath: String {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".cache/lightpinky/run/paused").path
+  }
+
+  public static func isPaused(at path: String = defaultPath) -> Bool {
+    FileManager.default.fileExists(atPath: path)
+  }
+
+  public static func pause(at path: String = defaultPath) {
+    let dir = URL(fileURLWithPath: path).deletingLastPathComponent()
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    FileManager.default.createFile(atPath: path, contents: Data(),
+      attributes: [.posixPermissions: 0o600])
+  }
+
+  public static func resume(at path: String = defaultPath) {
+    try? FileManager.default.removeItem(atPath: path)
+  }
+}
+
 /// While the controller holds the phone's display stream, it hands its
 /// frames to a recorder on this Mac, so the recorder does not pull full
 /// screenshots over the same link. The phone allows one stream per display,

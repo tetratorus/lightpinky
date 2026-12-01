@@ -8,8 +8,15 @@ public final class Server {
 
   public init() {
     let timer = DispatchSource.makeTimerSource(queue: queue)
-    timer.schedule(deadline: .now() + 5, repeating: 5)
-    timer.setEventHandler { [weak self] in self?.tools.endIdleDisplaySessions(after: 30) }
+    timer.schedule(deadline: .now() + 2, repeating: 2)
+    timer.setEventHandler { [weak self] in
+      guard let self else { return }
+      if PhonePause.isPaused() {
+        self.tools.endDisplaySessions()
+      } else {
+        self.tools.endIdleDisplaySessions(after: 30)
+      }
+    }
     timer.resume()
     reaper = timer
   }

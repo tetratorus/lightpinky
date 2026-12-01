@@ -76,6 +76,8 @@ public final class Phone {
     closeAXSession()
     hidConnection = nil
     activeTouchDisplay = nil
+    cachedDisplay = nil
+    cachedDisplayAt = 0
     axConnection = nil
     cachedApps = nil
     appsAt = 0
@@ -115,8 +117,14 @@ public final class Phone {
       // Repeat the whole observation on one connection; don't combine a
       // display read from an old tunnel with a lock read from its replacement.
       let connection = try nativeConnection()
-      let light = try Self.primaryDisplay(connection.displayInfo())["backlightState"] as? String ?? ""
-      return ["Locked": try connection.locked(), "ScreenOn": ["on", "activeOn", "activeDimmed"].contains(light)]
+      let info = try Self.primaryDisplay(connection.displayInfo())
+      cachedDisplay = info
+      cachedDisplayAt = ProcessInfo.processInfo.systemUptime
+      let light = info["backlightState"] as? String ?? ""
+      let orientation = info["currentOrientation"] as? String ?? "rot0"
+      return ["Locked": try connection.locked(),
+              "ScreenOn": ["on", "activeOn", "activeDimmed"].contains(light),
+              "Orientation": orientation]
     }
   }
 
@@ -168,6 +176,8 @@ public final class Phone {
   /// Ends the display stream. The next input starts it again.
   public func endDisplaySession(forceStopAll: Bool = false) {
     activeTouchDisplay = nil
+    cachedDisplay = nil
+    cachedDisplayAt = 0
     closeAXSession()
     hidConnection?.endDisplaySession(forceStopAll: forceStopAll)
   }
@@ -175,6 +185,8 @@ public final class Phone {
   /// Stops every active display stream on the phone, including another Mac's.
   public func stopDisplayStreams() throws {
     activeTouchDisplay = nil
+    cachedDisplay = nil
+    cachedDisplayAt = 0
     closeAXSession()
     hidConnection?.endDisplaySession(forceStopAll: false)
     hidConnection = nil
@@ -215,19 +227,30 @@ public final class Phone {
     return try croppedVideo(image)
   }
 
+  private func ensureLiveVideo(reconnect: Bool) throws -> VideoDecoder {
+    var video = try hid().video()
+    // Packets stopped completely: the phone or another host ended our stream.
+    if video.packetsStopped(patience: 2) {
+      hidConnection?.endDisplaySession(forceStopAll: false)
+      hidConnection = nil
+      guard reconnect else { throw DisplayStreamError.ended }
+      video = try hid().video()
+    } else if video.keyframeStalled(patience: 3) {
+      // Packets are still arriving (we still own the stream), so restarting
+      // requests a fresh keyframe without displacing another host.
+      hidConnection?.endDisplaySession(forceStopAll: false)
+      hidConnection = nil
+      video = try hid().video()
+    }
+    return video
+  }
+
   /// A frame from the display video stream, or nil when none is current.
   /// Starts the developer display session; it sends no input to the phone.
   /// Set `reconnect: false` to surface an ended stream as `DisplayStreamError.ended`
   /// instead of automatically reclaiming it from another host.
   public func videoFrame(wait: Double = 0, maxAge: Double = 2, reconnect: Bool = true) throws -> CGImage? {
-    var video = try hid().video()
-    // A finished stream was ended by another process or lost packets.
-    if video.finished(patience: 2) {
-      hidConnection?.endDisplaySession(forceStopAll: false)
-      hidConnection = nil
-      guard reconnect else { throw DisplayStreamError.ended }
-      video = try hid().video()
-    }
+    let video = try ensureLiveVideo(reconnect: reconnect)
     let deadline = ProcessInfo.processInfo.systemUptime + wait
     while true {
       if let image = video.frame(maxAge: maxAge) {
@@ -237,10 +260,27 @@ public final class Phone {
         return try croppedVideo(image)
       }
       if ProcessInfo.processInfo.systemUptime >= deadline { break }
-      Thread.sleep(forTimeInterval: 0.05)
+      Thread.sleep(forTimeInterval: 0.01)
     }
     if ProcessInfo.processInfo.environment["LIGHTPINKY_TIMING"] == "1" {
       FileHandle.standardError.write(Data("video: \(video.stats)\n".utf8))
+    }
+    return nil
+  }
+
+  /// Returns only a newly decoded frame (generation != `lastGeneration`) so
+  /// continuous viewers do not repeatedly convert an unchanged pixel buffer.
+  public func nextVideoFrame(wait: Double = 0, maxAge: Double = 2, reconnect: Bool = true,
+                             since lastGeneration: inout UInt64) throws -> CGImage? {
+    let video = try ensureLiveVideo(reconnect: reconnect)
+    let deadline = ProcessInfo.processInfo.systemUptime + wait
+    while true {
+      if let (image, gen) = video.newFrame(maxAge: maxAge, since: lastGeneration) {
+        lastGeneration = gen
+        return try croppedVideo(image)
+      }
+      if ProcessInfo.processInfo.systemUptime >= deadline { break }
+      Thread.sleep(forTimeInterval: 0.008)
     }
     return nil
   }
@@ -296,12 +336,24 @@ public final class Phone {
   }
 
   private var activeTouchDisplay: [String: Any]?
+  private var cachedDisplay: [String: Any]?
+  private var cachedDisplayAt: Double = 0
+
+  private func recentDisplay(maxAge: Double = 3) throws -> [String: Any] {
+    let now = ProcessInfo.processInfo.systemUptime
+    if let cachedDisplay, now - cachedDisplayAt <= maxAge { return cachedDisplay }
+    let info = try display()
+    cachedDisplay = info
+    cachedDisplayAt = now
+    return info
+  }
+
   public func touch(x: Double, y: Double, down: Bool) throws {
     let info: [String: Any]
     if let active = activeTouchDisplay {
       info = active
     } else {
-      info = try display()
+      info = try recentDisplay()
       if down { activeTouchDisplay = info }
     }
     if !down { activeTouchDisplay = nil }
