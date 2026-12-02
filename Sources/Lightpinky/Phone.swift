@@ -39,7 +39,13 @@ public final class Phone {
   private var cachedApps: [[String: Any]]?
   private var appsAt: Double = 0
   public init(_ info: PhoneInfo) { self.info = info }
-  deinit { closeAXSession() }
+  private var usageFD: Int32 = -1
+  deinit {
+    closeAXSession()
+    hidConnection = nil
+    axConnection = nil
+    if usageFD >= 0 { Darwin.close(usageFD) }
+  }
 
   private func acquireAXLock(timeout: Double = 15) throws {
     if axLockFD >= 0 { return }
@@ -72,6 +78,19 @@ public final class Phone {
   }
 
   private func nativeConnection() throws -> CoreConnection {
+    if usageFD < 0 {
+      let path = PhonePause.defaultPath + ".sessions"
+      try FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(),
+        withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+      guard fd >= 0 else { throw PhoneError("Cannot register local phone session") }
+      guard flock(fd, LOCK_SH | LOCK_NB) == 0 else {
+        Darwin.close(fd)
+        throw PhoneError("Local phone sessions are being released")
+      }
+      usageFD = fd
+    }
+    guard !PhonePause.isPaused() else { throw PhoneError("Paused by aip") }
     if let axConnection, axConnection.isValid { return axConnection }
     closeAXSession()
     hidConnection = nil

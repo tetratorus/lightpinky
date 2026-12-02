@@ -219,9 +219,11 @@ final class CoreConnection {
     for line in try remote(["list"]).split(separator: "\n") {
       let fields = line.split(whereSeparator: \.isWhitespace)
       guard fields.count > 1, fields[1].hasPrefix("coredevice-") else { continue }
-      let id = String(fields[0])
-      if try remote(["get-property", id, "UniqueDeviceID"]) == udid {
-        interface = try remote(["get-property", id, "InterfaceName"])
+      // USB exposes ncm-* and coredevice-* with the same UUID. Resolve
+      // the named CoreDevice entry, not the underlying USB interface.
+      let name = String(fields[1])
+      if try remote(["get-property", name, "UniqueDeviceID"]) == udid {
+        interface = try remote(["get-property", name, "InterfaceName"])
         break
       }
     }

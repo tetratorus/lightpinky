@@ -13,6 +13,7 @@ public final class Server {
       guard let self else { return }
       if PhonePause.isPaused() {
         self.tools.endDisplaySessions()
+        self.tools.shutdown()
       } else {
         self.tools.endIdleDisplaySessions(after: 30)
       }
@@ -55,6 +56,9 @@ public final class Server {
       case "tools/call":
         do {
           guard let name = params["name"] as? String else { throw PhoneError("Missing tool name") }
+          if PhonePause.isPaused() && name != "devices" {
+            throw PhoneError("Paused by aip")
+          }
           result = try tools.call(name, params["arguments"] as? [String: Any] ?? [:])
         } catch {
           result = ["isError":true,"content":[["type":"text","text":error.localizedDescription]]]
